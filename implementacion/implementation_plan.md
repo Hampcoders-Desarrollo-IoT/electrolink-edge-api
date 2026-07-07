@@ -66,6 +66,8 @@ sequenceDiagram
 ### Etapa 1: Estructuración POO, Sensores en Paralelo y Calibración Estática/Dinámica
 Objetivo: Implementar la jerarquía de clases POO en el ESP32, agregar el sensor INA219 a la simulación y permitir la conmutación entre el modo de simulación y demo física.
 
+**Estado: COMPLETADO** ✅ — Compilación exitosa con `arduino-cli` (ESP32 Dev Module, 83% flash, 15% RAM, 0 errores). Edge API actualizada para soportar payload dual.
+
 #### Estructura POO del Firmware (`c:\Users\RIZE\Downloads\ElectroLink_Migration_Pack\ElectroLinkIoT`):
 1. **Clase Base `Sensor` (`Sensor.h`):**
    * Definición abstracta para lecturas de corriente.
@@ -80,7 +82,7 @@ Objetivo: Implementar la jerarquía de clases POO en el ESP32, agregar el sensor
 2. **Clase Hija `Acs712Sensor` (en `Acs712Sensor.h`):**
    * Hereda de `Sensor`. Lee corriente a través del ADC analógico.
 3. **Clase Hija `Ina219Sensor` (`Ina219Sensor.h`):**
-   * Hereda de `Sensor`. Utiliza la librería `<Adafruit_INA219.h>` para obtener corriente y bus voltage mediante I2C en los pines 21/22.
+   * Hereda de `Sensor`. En Wokwi se simula con potenciómetro (GPIO 35). En hardware físico usa I2C real (dir 0x40).
 4. **Clase Base `Actuator` (`Actuator.h`):**
    * Definición para controles de salida física.
    ```cpp
@@ -98,13 +100,35 @@ Objetivo: Implementar la jerarquía de clases POO en el ESP32, agregar el sensor
 6. **Clase Hija `BuzzerActuator` (en `BuzzerActuator.h`):**
    * Hereda de `Actuator`. Controla el zumbador acústico para peligros.
 
-#### [MODIFY] [Config.h](file:///c:/Users/RIZE/Downloads/ElectroLink_Migration_Pack/ElectroLinkIoT/Config.h)
+#### [MODIFIED] [Config.h](file:///c:/Users/RIZE/Downloads/ElectroLink_Migration_Pack/ElectroLinkIoT/Config.h)
 * Declarar la directiva `#define OFFLINE_DEMO_MODE` (poner en `true` para la exposición física estática, o `false` para Wokwi dinámico).
 * Convertir las constantes `NORMAL_LIMIT` y `ALERT_LIMIT` en variables globales mutables iniciadas por defecto.
+* Incluye `#define WOKWI_SIMULATION` para conmutar entre potenciómetro simulado e INA219 real.
 
-#### [MODIFY] [ElectroLinkIoT.ino](file:///c:/Users/RIZE/Downloads/ElectroLink_Migration_Pack/ElectroLinkIoT/ElectroLinkIoT.ino)
-* Re-escribir el archivo de inicialización principal para instanciar los sensores y actuadores como punteros polimórficos de las clases abstractas.
-* **Protección Local Inmediata:** En el bucle principal, si la corriente del INA219 supera el límite de corriente activo (`currentAlertLimit`), apagar inmediatamente el relé (`relay.turnOff()`) y encender el zumbador de manera local.
+#### [MODIFIED] [ElectroLinkIoT.ino](file:///c:/Users/RIZE/Downloads/ElectroLink_Migration_Pack/ElectroLinkIoT/ElectroLinkIoT.ino)
+* Re-escrito con instanciación polimórfica de sensores y actuadores.
+* **Protección Local Inmediata:** En el bucle principal, si la corriente máxima entre ambos sensores supera `currentAlertLimit`, apaga el relé y activa el buzzer localmente.
+* **Auto-recovery:** Al volver a estado NORMAL, el relé se re-activa automáticamente.
+* **OLED no fatal:** Si la pantalla no se detecta, el sistema continúa sin ella.
+* **ADC resolution:** `analogReadResolution(12)` explícito.
+
+#### [MODIFIED] Edge API — Soporte para payload dual
+* `routers/readings.py`: Modelo acepta `currentAcs` y `currentIna`. Respuesta incluye `thresholds` por defecto.
+* `database.py`: Migración automática de columna `current` a `current_acs` + `current_ina`.
+* `services/sync_worker.py`: Usa `current_acs` + `current_ina`.
+* `simulate_device.py`: Envía payload dual.
+
+#### [MODIFIED] diagram.json — Circuito Wokwi
+* Pines sincronizados con Pins.h: relé→13, buzzer→14, LEDs→25/26/27.
+* Resistencias de 220Ω agregadas a cada LED.
+* Potenciómetros con labels "Simula ACS712" y "Simula INA219".
+* Múltiples conexiones GND distribuidas (GND.1, GND.2, GND.3).
+
+#### [NEW] WOKWI_README.md
+* Documentación completa de simulación, tests y troubleshooting.
+
+#### [REMOVED] EdgeApiClient.h
+* Eliminado. Reemplazado por `HttpEdgeGatewayClient.h`.
 
 ---
 
@@ -140,8 +164,9 @@ Objetivo: Sincronizar los umbrales modificados en la app entre el backend, el SQ
 #### [MODIFY] [routers/readings.py](file:///c:/Users/RIZE/Documents/GitHub/electrolink-edge-api/routers/readings.py)
 * Al recibir telemetría, buscar en `DeviceConfig` y retornar la sección `"thresholds"` en el JSON de respuesta.
 
-#### [MODIFY] [EdgeApiClient.h](file:///c:/Users/RIZE/Downloads/ElectroLink_Migration_Pack/ElectroLinkIoT/EdgeApiClient.h)
-* Modificar `sendReading` para parsear el JSON de respuesta y actualizar las variables globales de límites `currentNormalLimit` y `currentAlertLimit` en caliente.
+#### [ALREADY DONE in Etapa 1] [HttpEdgeGatewayClient.h](file:///c:/Users/RIZE/Downloads/ElectroLink_Migration_Pack/ElectroLinkIoT/HttpEdgeGatewayClient.h)
+* `HttpEdgeGatewayClient` (que reemplazó a `EdgeApiClient.h`) ya parsea el JSON de respuesta y actualiza `currentNormalLimit` y `currentAlertLimit` en caliente via `_parseThresholds()`.
+* Para Etapa 3: asegurar que el Edge API retorne thresholds reales desde `DeviceConfig` en vez de los valores por defecto actuales.
 
 #### Conectividad local:
 * Abrir el túnel ngrok: `ngrok http 3000`.
@@ -186,7 +211,12 @@ Objetivo: Registrar formalmente en los archivos de la memoria del proyecto las a
 ## Verification Plan
 
 ### Manual Verification
-1. **Verificación Etapa 1**: Iniciar Wokwi. Comprobar que en la terminal del puerto serie se impriman tanto las lecturas analógicas del ACS712 como las del sensor I2C INA219. Inducir sobrecorriente en el potenciómetro de simulación y validar el corte preventivo del relé.
+1. **Verificación Etapa 1**:
+   - ✅ **Compilación**: `arduino-cli` compila sin errores (ESP32 Dev Module, 83% flash, 15% RAM)
+   - ✅ **Edge API**: POST `/api/electrolink/readings` acepta payload dual y retorna `thresholds` (Status 200)
+   - ✅ **Migración DB**: columnas `current_acs` / `current_ina` creadas y funcionales
+   - ⏳ **Pendiente en Wokwi web**: Iniciar simulación, comprobar lecturas duales en Serial, inducir sobrecorriente y validar corte preventivo del relé
+   - ⏳ **Pendiente**: Probar `OFFLINE_DEMO_MODE=true`
 2. **Verificación Etapa 2**: Completar el flujo en la pantalla de onboarding en Flutter. Verificar que la IA responda amigablemente saludando al usuario y sugiriendo los umbrales lógicos del dispositivo.
 3. **Verificación Etapa 3**: Conectar la Edge API local con ngrok. Validar que el Sync Worker recupere la configuración guardada del backend y que, en la siguiente lectura del ESP32, el firmware actualice sus límites de calibración dinámicos.
 4. **Verificación Etapa 4**: Desplegar la Edge API en Koyeb/Render, actualizar el firmware y validar el flujo continuo sin ngrok ni servidores locales activos.

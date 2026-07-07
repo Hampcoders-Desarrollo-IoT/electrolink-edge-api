@@ -1,6 +1,6 @@
 # Plan Detallado - Etapa 1: Estructuración POO, Sensores en Paralelo y Simulación Wokwi
 
-Este documento detalla a nivel conceptual la arquitectura y las tareas de la **Etapa 1** del firmware ESP32 (`ElectroLinkIoT`). Incluye el diseño modular orientado a objetos, la instrumentación dual de sensores, la lógica de protección preventiva local y la configuración completa del simulador Wokwi.
+Este documento detalla a nivel conceptual la arquitectura y las tareas de la **Etapa 1** del firmware ESP32 (`ElectroLinkIoT`). Incluye el diseño modular orientado a objetos, la instrumentación dual de sensores, la lógica de protección preventiva local, la configuración completa del simulador Wokwi, y los ajustes realizados en la Edge API para soportar el payload dual de sensores.
 
 ---
 
@@ -9,13 +9,13 @@ Este documento detalla a nivel conceptual la arquitectura y las tareas de la **E
 ```text
 ElectroLinkIoT/
 │
-├── ElectroLinkIoT.ino          # Punto de entrada. Loop polimórfico con lectura dual y corte preventivo
+├── ElectroLinkIoT.ino          # Punto de entrada. Loop polimórfico con lectura dual y corte preventivo. Incluye auto-recovery del relé y protección OLED
 ├── Config.h                    # Constantes globales, OFFLINE_DEMO_MODE y variables extern de umbrales
-├── Pins.h                      # Asignación física de GPIOs (sin cambios respecto al original)
+├── Pins.h                      # Asignación física de GPIOs (sincronizados con diagram.json)
 │
 ├── Sensor.h                    # [NUEVO] Interfaz abstracta base para todos los sensores
 ├── Acs712Sensor.h              # [MODIFICADO] Hereda de Sensor. Lectura analógica por efecto Hall
-├── Ina219Sensor.h              # [NUEVO] Hereda de Sensor. Lectura digital I2C de alta precisión
+├── Ina219Sensor.h              # [NUEVO] Hereda de Sensor. Lectura digital I2C de alta precisión (o simulada por potenciómetro en Wokwi)
 │
 ├── Actuator.h                  # [NUEVO] Interfaz abstracta base para todos los actuadores
 ├── RelayActuator.h             # [MODIFICADO] Hereda de Actuator. Control del relé de corte
@@ -26,10 +26,14 @@ ElectroLinkIoT/
 ├── AlertService.h              # [MODIFICADO] Evaluación de alertas con umbrales dinámicos
 │
 ├── WiFiConnectivityDriver.h    # [NUEVO] Gestión de conexión WiFi con auto-reconexión
-├── HttpEdgeGatewayClient.h     # [NUEVO] Cliente HTTP con payload dual y parseo de umbrales
+├── HttpEdgeGatewayClient.h     # [NUEVO] Cliente HTTP con payload dual y parseo de umbrales. Reemplaza a EdgeApiClient.h
 │
-├── diagram.json                # [NUEVO] Circuito completo Wokwi con INA219 en bus I2C
+├── WOKWI_README.md             # [NUEVO] Documentación completa para simulación en Wokwi
+├── diagram.json                # [NUEVO] Circuito completo Wokwi con resistencias limitadoras en LEDs
 └── libraries.txt               # [NUEVO] Dependencias de librerías para Wokwi
+
+# Archivo legacy eliminado:
+# EdgeApiClient.h               # [ELIMINADO] Reemplazado por HttpEdgeGatewayClient.h
 ```
 
 ---
@@ -107,16 +111,16 @@ La directiva en `Config.h` permite compilar dos modos distintos:
 Describe todos los componentes físicos y sus conexiones:
 
 | Componente | Tipo en Wokwi | ID | Pines relevantes |
-|---|---|---|---|
-| ESP32 DevKit C V4 *(Wokwi)* / DevKit V1 *(físico)* | `board-esp32-devkit-c-v4` | `esp` | TX→SerialMonitor, RX→SerialMonitor |
-| OLED SSD1306 I2C | `board-ssd1306` | `oled1` | SDA→21, SCL→22, VCC→3V3 |
-| Potenciómetro ACS712 | `wokwi-potentiometer` | `pot_acs` | SIG→34 *(simula señal analógica ACS712)* |
-| Potenciómetro INA219 | `wokwi-potentiometer` | `pot_ina` | SIG→35 *(simula corriente INA219, modo `WOKWI_SIMULATION`)* |
-| Módulo Relé | `wokwi-relay-module` | `relay1` | IN→26 |
-| Zumbador | `wokwi-buzzer` | `bz1` | +→33 |
-| LED Verde (NORMAL) | `wokwi-led` | `led_green` | →14 (con resistencia 220Ω) |
-| LED Amarillo (ALERTA) | `wokwi-led` | `led_yellow` | →27 (con resistencia 220Ω) |
-| LED Rojo (PELIGRO) | `wokwi-led` | `led_red` | →25 (con resistencia 220Ω) |
+|---|---|---|---|---|
+| ESP32 DevKit C V4 | `board-esp32-devkit-c-v4` | `esp` | TX→SerialMonitor, RX→SerialMonitor |
+| OLED SSD1306 I2C | `board-ssd1306` | `oled1` | SDA→21, SCL→22, VCC→3V3, GND→GND.3 |
+| Potenciómetro ACS712 | `wokwi-potentiometer` | `pot1` | SIG→34, VCC→3V3, GND→GND.1 |
+| Potenciómetro INA219 | `wokwi-potentiometer` | `pot2` | SIG→35, VCC→3V3, GND→GND.1 |
+| Módulo Relé | `wokwi-relay-module` | `relay1` | IN→13, VCC→5V, GND→GND.1 |
+| Zumbador | `wokwi-buzzer` | `bz1` | +→14 (por 1→GND.2) |
+| LED Verde (NORMAL) | `wokwi-led` | `led1` | A→GPIO 25 *(vía resistor 220Ω)*, C→GND.1 |
+| LED Amarillo (ALERTA) | `wokwi-led` | `led2` | A→GPIO 26 *(vía resistor 220Ω)*, C→GND.1 |
+| LED Rojo (PELIGRO) | `wokwi-led` | `led3` | A→GPIO 27 *(vía resistor 220Ω)*, C→GND.1 |
 
 > [!NOTE]
 > El INA219 **no existe como componente nativo en Wokwi**. Se simula con un potenciómetro en el pin 35.
@@ -124,6 +128,39 @@ Describe todos los componentes físicos y sus conexiones:
 
 > [!NOTE]
 > El INA219 y el OLED comparten el bus I2C (pines 21 y 22) sin conflicto porque usan direcciones distintas (`0x3C` vs `0x40`).
+
+### C. Fixes Aplicados Durante la Revisión del Código
+
+Durante el análisis del código se detectaron y corrigieron los siguientes problemas:
+
+| # | Problema | Fix | Archivos afectados |
+|---|---|---|---|
+| 1 | **OLED failure era FATAL** — Si la pantalla no se detectaba, el ESP32 entraba en `while(true)` eterno | Cambiado a warning no bloqueante con flag `oledAvailable`. El sistema opera sin pantalla | `ElectroLinkIoT.ino` |
+| 2 | **Payload mismatch Edge API** — El firmware enviaba `currentAcs`/`currentIna` pero el Edge esperaba `current` (singular) | Actualizado `ESP32ReadingPayload` a dual + migración de DB de `current` a `current_acs`/`current_ina` | `routers/readings.py`, `database.py`, `simulate_device.py`, `services/sync_worker.py` |
+| 3 | **Edge API no retornaba thresholds** — El `HttpEdgeGatewayClient` parseaba `thresholds` pero el Edge nunca los enviaba | Agregados thresholds por defecto (`normalLimit: 0.20`, `alertLimit: 0.60`) en la respuesta del Edge | `routers/readings.py` |
+| 4 | **Sin auto-recovery del relé** — Tras un DANGER el relé quedaba apagado para siempre | Auto-recuperación: al volver a estado NORMAL, el relé se re-activa automáticamente | `ElectroLinkIoT.ino` |
+| 5 | **Sin `analogReadResolution` explícito** — El ADC usaba resolución por defecto | Agregado `analogReadResolution(12)` en setup() | `ElectroLinkIoT.ino` |
+| 6 | `PIN_INA_SIM` en `Config.h` en vez de `Pins.h` | Movido a `Pins.h` para consistencia | `Config.h`, `Pins.h` |
+| 7 | `EdgeApiClient.h` legacy aún presente | Eliminado (reemplazado por `HttpEdgeGatewayClient.h`) | `EdgeApiClient.h` |
+| 8 | `diagram.json` sin resistencias limitadoras en LEDs | Agregadas 3 resistencias de 220Ω en serie con cada LED | `diagram.json` |
+| 9 | Pines del `diagram.json` no coincidían con `Pins.h` | Sincronizados: relé→13, buzzer→14, LEDs→25/26/27. El `Pins.h` ahora refleja el cableado real del diagrama | `Pins.h`, `diagram.json` |
+
+### D. Cambios en la Edge API para Soportar Etapa 1
+
+La Edge API (`electrolink-edge-api`) recibió los siguientes cambios para alinearse con el firmware dual:
+
+| Archivo | Cambio |
+|---|---|
+| `routers/readings.py` | Modelo `ESP32ReadingPayload` acepta `currentAcs` y `currentIna`. Respuesta incluye `thresholds` con límites por defecto |
+| `database.py` | Columna `current` reemplazada por `current_acs` + `current_ina`. Migración automática con `_migrate_db()` |
+| `services/sync_worker.py` | Sincronización con cloud backend usa `current_acs` + `current_ina` |
+| `simulate_device.py` | Simulador Python actualizado a payload dual |
+
+### E. Documentación Generada
+
+| Archivo | Contenido |
+|---|---|
+| `WOKWI_README.md` | Guía completa de simulación: requisitos, conexiones, modos de operación, tests, integración con Edge API y troubleshooting |
 
 ### B. `libraries.txt` — Dependencias de Wokwi
 
@@ -161,19 +198,43 @@ Adafruit GFX Library  ← Dependencia gráfica de SSD1306
 
 ## 8. Checklist de Tareas — Etapa 1
 
+### Implementación del Firmware ESP32
 - [x] Crear `Sensor.h` (interfaz abstracta base de sensores)
 - [x] Crear `Actuator.h` (interfaz abstracta base de actuadores)
 - [x] Refactorizar `Acs712Sensor.h` para heredar de `Sensor`
-- [x] Crear `Ina219Sensor.h` (sensor digital I2C nuevo)
+- [x] Crear `Ina219Sensor.h` (sensor digital I2C nuevo, con modo simulación por potenciómetro)
 - [x] Refactorizar `RelayActuator.h` para heredar de `Actuator`
 - [x] Refactorizar `BuzzerActuator.h` para heredar de `Actuator`
 - [x] Crear `WiFiConnectivityDriver.h` (gestión WiFi desacoplada)
 - [x] Crear `HttpEdgeGatewayClient.h` (payload dual + parseo de umbrales)
-- [x] Actualizar `Config.h` con `OFFLINE_DEMO_MODE` y variables `extern`
+- [x] Actualizar `Config.h` con `OFFLINE_DEMO_MODE`, `WOKWI_SIMULATION` y variables `extern`
 - [x] Actualizar `AlertService.h` para usar umbrales dinámicos globales
-- [x] Reescribir `ElectroLinkIoT.ino` con arquitectura polimórfica y corte preventivo
+- [x] Reescribir `ElectroLinkIoT.ino` con arquitectura polimórfica, corte preventivo y auto-recovery
+
+### Configuración Wokwi
 - [x] Crear `libraries.txt` con todas las dependencias de Wokwi
-- [x] Crear `diagram.json` con el circuito completo (ESP32 + OLED + INA219 + ACS + Relé + Buzzer + LEDs)
-- [ ] Verificar compilación exitosa en Wokwi sin errores
-- [ ] Ejecutar pruebas de simulación de alertas (pasos 1–5 de la sección 7A)
-- [ ] Ejecutar prueba de integración con Edge API y ngrok (sección 7B)
+- [x] Crear `diagram.json` con el circuito completo (ESP32 + OLED + INA219 + ACS + Relé + Buzzer + LEDs + resistencias)
+- [x] Sincronizar `Pins.h` con el cableado real del `diagram.json`
+- [x] Documentación de simulación: `WOKWI_README.md`
+
+### Edge API
+- [x] Actualizar modelo `ESP32ReadingPayload` a dual (`currentAcs` + `currentIna`)
+- [x] Responder con `thresholds` en el POST de lecturas
+- [x] Migrar DB: columna `current` → `current_acs` + `current_ina`
+- [x] Actualizar `SyncWorker` con los nuevos campos
+- [x] Actualizar `simulate_device.py` con payload dual
+
+### Fixes de código
+- [x] OLED failure ya no es FATAL (continúa sin pantalla)
+- [x] Auto-recovery del relé al volver a NORMAL
+- [x] `analogReadResolution(12)` explícito en setup
+- [x] `PIN_INA_SIM` movido a `Pins.h`
+- [x] `EdgeApiClient.h` legacy eliminado
+
+### Validación
+- [x] **Compilación exitosa con `arduino-cli`** (ESP32 Dev Module, 83% flash, 15% RAM, 0 errores)
+- [x] **POST /api/electrolink/readings** acepta payload dual y retorna thresholds (Status 200)
+- [x] **Migración DB** verifica columnas correctas en SQLite
+- [ ] **Ejecutar pruebas de simulación de alertas en Wokwi** (pasos 1–5 de sección 7A)
+- [ ] **Ejecutar prueba de integración con Edge API + ngrok** (sección 7B)
+- [ ] **Probar demo offline** (`OFFLINE_DEMO_MODE=true`)
