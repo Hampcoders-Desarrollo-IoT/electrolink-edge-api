@@ -20,19 +20,21 @@ try:
 
         # Generate mock electrical readings
         voltage = 120.0 + random.uniform(-2.0, 2.0)  # ~120V AC
-        current = random.uniform(0.1, 0.8)          # ~0.1 - 0.8 Amps
-        power = voltage * current                   # Watts
+        currentAcs = random.uniform(0.1, 0.8)        # ~0.1 - 0.8 Amps (ACS712)
+        currentIna = currentAcs + random.uniform(-0.05, 0.05)  # INA219 mas preciso, ligeramente distinto
+        power = voltage * currentAcs                 # Watts
         
         # Determine simple threshold alert status
         status_text = "NORMAL"
-        if current > 0.6:
+        if currentAcs > 0.6:
             status_text = "DANGER"
-        elif current > 0.2:
+        elif currentAcs > 0.2:
             status_text = "ALERT"
 
         payload = {
             "deviceId": DEVICE_ID,
-            "current": round(current, 3),
+            "currentAcs": round(currentAcs, 3),
+            "currentIna": round(currentIna, 3),
             "voltage": round(voltage, 1),
             "power": round(power, 2),
             "relay": relay_state,
@@ -41,7 +43,7 @@ try:
         }
 
         print(f"\n[ESP32] Sending Reading:")
-        print(f"  Voltage: {payload['voltage']}V | Current: {payload['current']}A | Power: {payload['power']}W | Relay: {payload['relay']} | Status: {payload['status']}")
+        print(f"  Voltage: {payload['voltage']}V | ACS: {payload['currentAcs']}A | INA: {payload['currentIna']}A | Power: {payload['power']}W | Relay: {payload['relay']} | Status: {payload['status']}")
 
         try:
             res = requests.post(f"{EDGE_API_URL}/readings", json=payload, timeout=3)

@@ -55,7 +55,8 @@ class SyncWorker:
                 "readingId": r.reading_id,
                 "timestamp": r.timestamp.isoformat(),
                 "voltage": r.voltage,
-                "current": r.current,
+                "current": r.current_acs,
+                "currentIna": r.current_ina,
                 "powerFactor": 1.0,  # default
                 "frequency": 60.0,   # default
                 "source": "EDGE"
