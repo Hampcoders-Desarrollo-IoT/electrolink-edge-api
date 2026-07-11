@@ -11,3 +11,6 @@ DATABASE_PATH = os.getenv("EDGE_DATABASE_PATH", "electrolink_edge.db")
 BACKEND_BASE_URL = os.getenv("BACKEND_BASE_URL", "http://localhost:8088/api/v1")
 SYNC_INTERVAL_SECONDS = int(os.getenv("SYNC_INTERVAL_SECONDS", 5))
 SYNC_BATCH_SIZE = int(os.getenv("SYNC_BATCH_SIZE", 50))
+
+# Edge API Key for authenticating against the backend
+EDGE_API_KEY = os.getenv("EDGE_API_KEY", "el-edge-api-key-secreto-2024")

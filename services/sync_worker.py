@@ -1,9 +1,10 @@
 import time
+import json
 import requests
 import threading
 from datetime import datetime, timezone
 import config
-from database import Reading, RelayCommand, db
+from database import Reading, RelayCommand, DeviceConfig, db
 
 class SyncWorker:
     def __init__(self):
@@ -32,6 +33,9 @@ class SyncWorker:
 
                 # 3. Pull new relay commands from Cloud Backend
                 self._pull_relay_commands()
+
+                # 4. Pull device configurations (thresholds) from Cloud Backend
+                self._pull_device_configurations()
 
             except Exception as e:
                 print(f"[SyncWorker] Error in sync cycle: {str(e)}")
@@ -63,7 +67,10 @@ class SyncWorker:
             }
             try:
                 url = f"{config.BACKEND_BASE_URL}/iot/edge/readings"
-                res = requests.post(url, json=payload, timeout=5)
+                headers = {}
+                if config.EDGE_API_KEY:
+                    headers["X-Api-Key"] = config.EDGE_API_KEY
+                res = requests.post(url, json=payload, headers=headers, timeout=5)
                 if res.status_code in [200, 204]:
                     r.synced = True
                     r.save()
@@ -93,7 +100,10 @@ class SyncWorker:
             }
             try:
                 url = f"{config.BACKEND_BASE_URL}/iot/edge/relay/acknowledge"
-                res = requests.post(url, json=payload, timeout=5)
+                headers = {}
+                if config.EDGE_API_KEY:
+                    headers["X-Api-Key"] = config.EDGE_API_KEY
+                res = requests.post(url, json=payload, headers=headers, timeout=5)
                 if res.status_code in [200, 204]:
                     ack.synced = True
                     ack.save()
@@ -116,7 +126,10 @@ class SyncWorker:
         for device_id in devices:
             try:
                 url = f"{config.BACKEND_BASE_URL}/iot/devices/{device_id}/relay/history"
-                res = requests.get(url, timeout=5)
+                headers = {}
+                if config.EDGE_API_KEY:
+                    headers["X-Api-Key"] = config.EDGE_API_KEY
+                res = requests.get(url, headers=headers, timeout=5)
                 if res.status_code == 200:
                     data = res.json()
                     commands = data.get("commands", [])
@@ -140,5 +153,53 @@ class SyncWorker:
                                 print(f"[SyncWorker] Pulled pending relay command from Cloud: {cmd_id} (Target: {target_state})")
             except Exception as ex:
                 # Silent fail for pulling, backend might be offline
+                pass
+        db.close()
+
+    def _pull_device_configurations(self):
+        db.connect(reuse_if_open=True)
+        devices = [r.device_id for r in Reading.select(Reading.device_id).distinct()]
+        if not devices:
+            devices = ["electrolink-esp32-01"]
+
+        for device_id in devices:
+            try:
+                url = f"{config.BACKEND_BASE_URL}/iot/edge/devices/{device_id}/thresholds"
+                headers = {}
+                if config.EDGE_API_KEY:
+                    headers["X-Api-Key"] = config.EDGE_API_KEY
+                res = requests.get(url, headers=headers, timeout=5)
+                if res.status_code == 200:
+                    data = res.json()
+                    thresholds = data.get("thresholds", {})
+                    config_json = json.dumps(data)
+
+                    # Compare with existing to detect changes
+                    existing = DeviceConfig.get_or_none(DeviceConfig.device_id == device_id)
+                    changed = False
+                    if existing and existing.config_json:
+                        try:
+                            old = json.loads(existing.config_json)
+                            old_t = old.get("thresholds", {})
+                            if old_t != thresholds:
+                                changed = True
+                        except Exception:
+                            pass
+
+                    if existing:
+                        existing.config_json = config_json
+                        existing.updated_at = datetime.utcnow()
+                        existing.save()
+                    else:
+                        DeviceConfig.create(
+                            device_id=device_id,
+                            config_json=config_json
+                        )
+
+                    prefix = "Thresholds CHANGED" if changed else "Config pulled"
+                    print(f"[SyncWorker] {prefix} for {device_id}: {thresholds}")
+                elif res.status_code == 404:
+                    print(f"[SyncWorker] No thresholds for device {device_id} (using defaults)")
+            except Exception as ex:
                 pass
         db.close()

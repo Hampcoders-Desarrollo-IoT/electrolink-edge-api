@@ -1,8 +1,9 @@
 import uuid
+import json
 from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
-from database import Reading, RelayCommand
+from database import Reading, RelayCommand, DeviceConfig
 
 router = APIRouter(
     prefix="/api/electrolink",
@@ -38,6 +39,20 @@ async def ingest_reading(payload: ESP32ReadingPayload):
             synced=False
         )
 
+        # Look up thresholds from DeviceConfig (pulled from backend via SyncWorker)
+        thresholds = {"normalLimit": 0.20, "alertLimit": 0.60}  # defaults
+        try:
+            cfg = DeviceConfig.get_or_none(DeviceConfig.device_id == payload.deviceId)
+            if cfg and cfg.config_json:
+                parsed = json.loads(cfg.config_json)
+                t = parsed.get("thresholds", {})
+                if t.get("normalLimit") is not None and t.get("alertLimit") is not None:
+                    thresholds = t
+        except Exception:
+            pass  # fallback to defaults on any error
+
+        print(f"[Readings] Returning thresholds for {payload.deviceId}: {thresholds}")
+
         pending_cmd = (RelayCommand
                        .select()
                        .where((RelayCommand.device_id == payload.deviceId) & (RelayCommand.executed == False))
@@ -46,10 +61,7 @@ async def ingest_reading(payload: ESP32ReadingPayload):
 
         response_data = {
             "status": "success",
-            "thresholds": {
-                "normalLimit": 0.20,
-                "alertLimit": 0.60
-            }
+            "thresholds": thresholds
         }
         if pending_cmd:
             response_data["relayCommand"] = {
