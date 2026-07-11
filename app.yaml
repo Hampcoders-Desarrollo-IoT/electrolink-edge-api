@@ -1,0 +1,19 @@
+name: electrolink-edge-api
+env:
+  - key: BACKEND_BASE_URL
+    value: https://electrolink-backend.onrender.com/api/v1
+  - key: EDGE_API_KEY
+  - key: SYNC_INTERVAL_SECONDS
+    value: "5"
+  - key: SYNC_BATCH_SIZE
+    value: "50"
+services:
+  - name: web
+    type: web
+    port: 3000
+    routes:
+      - path: /
+    build:
+      command: pip install -r requirements.txt
+    run:
+      command: uvicorn main:app --host 0.0.0.0 --port $PORT
