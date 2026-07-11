@@ -121,7 +121,7 @@ class SyncWorker:
         
         # If no devices are logged yet, check a default test device
         if not devices:
-            devices = ["electrolink-esp32-01"]
+            devices = ["dev-electrolink-esp32-01"]
 
         for device_id in devices:
             try:
@@ -160,7 +160,7 @@ class SyncWorker:
         db.connect(reuse_if_open=True)
         devices = [r.device_id for r in Reading.select(Reading.device_id).distinct()]
         if not devices:
-            devices = ["electrolink-esp32-01"]
+            devices = ["dev-electrolink-esp32-01"]
 
         for device_id in devices:
             try:
