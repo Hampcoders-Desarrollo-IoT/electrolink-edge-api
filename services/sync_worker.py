@@ -63,7 +63,7 @@ class SyncWorker:
                 "currentIna": r.current_ina,
                 "powerFactor": 1.0,  # default
                 "frequency": 60.0,   # default
-                "source": "EDGE"
+                "source": "EdgeDevice"
             }
             try:
                 url = f"{config.BACKEND_BASE_URL}/iot/edge/readings"
